@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ContactRecord, EmitterSettings, Level, UndeterminedInfo } from '../physics/types'
 import { isSegmentEntity } from '../physics/types'
 import type { Vec2 } from '../physics/geometry'
-import type { Selection, ViewModel } from '../render/draw'
+import type { Selection, ViewModel, AimOverlay } from '../render/draw'
 import { computeLayout, drawScene, screenToDesk } from '../render/draw'
 import type { EditMode } from '../state/useLab'
 import { hitTest, segmentDistance } from '../state/edits'
@@ -34,6 +34,8 @@ interface TableCanvasProps {
   onCreateDisc: (center: Vec2, radius: number) => void
   onAdvanceFrames: (deltaMs: number) => void
   running: boolean
+  aimOverlay: AimOverlay | null
+  aimReplay: { polyline: Vec2[]; ok: boolean } | null
 }
 
 type DragState =
@@ -67,6 +69,8 @@ export function TableCanvas(props: TableCanvasProps) {
     onCreateDisc,
     onAdvanceFrames,
     running,
+    aimOverlay,
+    aimReplay,
   } = props
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -128,12 +132,14 @@ export function TableCanvas(props: TableCanvasProps) {
       hoverId,
       showGrid,
       showHandles: editMode !== 'select' || selection.type !== 'none',
+      aimOverlay,
+      aimReplay,
     }
     drawScene(ctx, layout, view)
     if (drag && (drag.kind === 'new-segment' || drag.kind === 'new-disc')) {
       drawDraft(ctx, layout, drag)
     }
-  }, [level, shot, trace, selection, showGrid, hoverId, drag, editMode, layout, size.width, size.height, frozenMismatch, cursor])
+  }, [level, shot, trace, selection, showGrid, hoverId, drag, editMode, layout, size.width, size.height, frozenMismatch, cursor, aimOverlay, aimReplay])
 
   const pointerDesk = (e: React.PointerEvent<HTMLCanvasElement>): Vec2 => {
     const rect = e.currentTarget.getBoundingClientRect()

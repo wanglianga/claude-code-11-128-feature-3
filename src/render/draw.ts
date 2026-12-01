@@ -1,6 +1,9 @@
 import type { ContactRecord, EmitterSettings, Table, UndeterminedInfo } from '../physics/types'
 import type { Vec2 } from '../physics/geometry'
 import { isSegmentEntity } from '../physics/types'
+import type { aimOverlayGeometry } from '../physics/aim'
+
+export type AimOverlay = NonNullable<ReturnType<typeof aimOverlayGeometry>>
 
 export interface Selection {
   type: 'segment' | 'disc' | 'exit' | 'emitter' | 'none'
@@ -26,6 +29,10 @@ export interface ViewModel {
   showGrid: boolean
   /** Editing handles are drawn only in edit mode. */
   showHandles: boolean
+  /** One-reflection aiming overlay (mirrored exit, angle fans, hint polylines). */
+  aimOverlay: AimOverlay | null
+  /** Engine-confirmed replay polyline of the chosen hint angle. */
+  aimReplay: { polyline: Vec2[]; ok: boolean } | null
 }
 
 const COLORS = {
@@ -117,6 +124,9 @@ export function drawScene(
 
   // Emitter.
   drawEmitter(ctx, view.emitter, view.selection.type === 'emitter', view.showHandles, view.editMode)
+
+  // Reflection aiming overlay (behind the marble, above the furniture).
+  if (view.aimOverlay) drawAimOverlay(ctx, view.aimOverlay, view.aimReplay)
 
   // Marble + contact markers.
   if (view.shot) {
@@ -473,6 +483,110 @@ function drawLaunchPreview(ctx: CanvasRenderingContext2D, emitter: EmitterSettin
   ctx.moveTo(p.x, p.y)
   ctx.lineTo(p.x + dir.x * 1200, p.y + dir.y * 1200)
   ctx.stroke()
+  ctx.restore()
+}
+
+/**
+ * Aiming overlay. The mirrored exit disc is drawn dashed; each proven angle
+ * interval is a translucent fan between its bound rays, with the pre-mirror
+ * leg (launch -> bounce) and post-mirror leg (bounce -> exit entry) in
+ * distinct colors so the two occlusion checks are visually separable. The
+ * engine replay polyline is emphasized when present.
+ */
+function drawAimOverlay(
+  ctx: CanvasRenderingContext2D,
+  overlay: AimOverlay,
+  replay: { polyline: Vec2[]; ok: boolean } | null,
+): void {
+  const { mirroredCenter, mirroredRadius, origin, fans, mirror } = overlay
+  ctx.save()
+
+  // Mirrored exit disc.
+  ctx.strokeStyle = 'rgba(167,139,250,0.75)'
+  ctx.fillStyle = 'rgba(167,139,250,0.08)'
+  ctx.lineWidth = 1.5
+  ctx.setLineDash([7, 6])
+  ctx.beginPath()
+  ctx.arc(mirroredCenter.x, mirroredCenter.y, mirroredRadius, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.fillStyle = 'rgba(196,181,253,0.85)'
+  ctx.font = '500 11px ui-monospace, Menlo, monospace'
+  ctx.textAlign = 'center'
+  ctx.fillText('镜像出口', mirroredCenter.x, mirroredCenter.y - mirroredRadius - 6)
+
+  // Mirror-line hint label.
+  ctx.fillStyle = 'rgba(240,179,85,0.95)'
+  ctx.fillText('镜面', (mirror.a.x + mirror.b.x) / 2 + 12, (mirror.a.y + mirror.b.y) / 2)
+
+  for (const fan of fans) {
+    const loRad = (fan.lo * Math.PI) / 180
+    const hiRad = (fan.hi * Math.PI) / 180
+    const radius = Math.min(1600, Math.max(400, Math.hypot(fan.bounce.x - origin.x, fan.bounce.y - origin.y) * 2.2))
+
+    // Allowed-angle fan.
+    ctx.fillStyle = 'rgba(94,234,212,0.14)'
+    ctx.beginPath()
+    ctx.moveTo(origin.x, origin.y)
+    ctx.arc(origin.x, origin.y, radius, loRad, hiRad)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = 'rgba(94,234,212,0.55)'
+    ctx.lineWidth = 1
+    ctx.setLineDash([4, 5])
+    ctx.beginPath()
+    ctx.moveTo(origin.x, origin.y)
+    ctx.lineTo(fan.loRay.x, fan.loRay.y)
+    ctx.moveTo(origin.x, origin.y)
+    ctx.lineTo(fan.hiRay.x, fan.hiRay.y)
+    ctx.stroke()
+    ctx.setLineDash([])
+
+    // Pre-mirror leg: launch -> bounce.
+    ctx.strokeStyle = 'rgba(125,211,252,0.95)'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(origin.x, origin.y)
+    ctx.lineTo(fan.bounce.x, fan.bounce.y)
+    ctx.stroke()
+
+    // Post-mirror leg: bounce -> exit entry.
+    ctx.strokeStyle = 'rgba(167,139,250,0.95)'
+    ctx.lineWidth = 2.5
+    ctx.beginPath()
+    ctx.moveTo(fan.bounce.x, fan.bounce.y)
+    ctx.lineTo(fan.entry.x, fan.entry.y)
+    ctx.stroke()
+
+    // Bounce and entry markers.
+    ctx.fillStyle = '#7dd3fc'
+    ctx.beginPath()
+    ctx.arc(fan.bounce.x, fan.bounce.y, 5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#c4b5fd'
+    ctx.beginPath()
+    ctx.arc(fan.entry.x, fan.entry.y, 5, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(226,232,240,0.85)'
+    ctx.font = '500 10px ui-monospace, Menlo, monospace'
+    ctx.textAlign = 'left'
+    ctx.fillText(`反射点 (${fan.bounce.x.toFixed(1)}, ${fan.bounce.y.toFixed(1)})`, fan.bounce.x + 8, fan.bounce.y - 8)
+  }
+
+  // Engine replay polyline (on top).
+  if (replay && replay.polyline.length >= 2) {
+    ctx.strokeStyle = replay.ok ? 'rgba(52,211,153,0.95)' : 'rgba(251,113,133,0.95)'
+    ctx.lineWidth = 3
+    ctx.setLineDash([9, 4])
+    ctx.beginPath()
+    ctx.moveTo(replay.polyline[0].x, replay.polyline[0].y)
+    for (let i = 1; i < replay.polyline.length; i += 1) {
+      ctx.lineTo(replay.polyline[i].x, replay.polyline[i].y)
+    }
+    ctx.stroke()
+    ctx.setLineDash([])
+  }
   ctx.restore()
 }
 

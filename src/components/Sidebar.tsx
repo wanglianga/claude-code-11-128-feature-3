@@ -6,6 +6,8 @@ import type { ComparisonReport } from '../physics/diagnostics'
 import type { EditMode, SpeedPreset } from '../state/useLab'
 import { NumberField, TextField } from './fields'
 import { validateEntity } from '../physics/engine'
+import { AimCard } from './AimCard'
+import type { AimOptions, AimResult } from '../physics/aim'
 
 interface SidebarProps {
   level: Level
@@ -24,6 +26,17 @@ interface SidebarProps {
   stepCount: number
   engineStats: { exactTests: number; broadPhaseCandidates: number; events: number } | null
   undetermined: UndeterminedInfo | null
+  aimMirrorId: string | null
+  aimOptions: AimOptions
+  aimResult: AimResult | null
+  aimReplay: { angle: number; ok: boolean; status: string; version: number } | null
+  aimStale: boolean
+  onSetAimMirror: (id: string | null) => void
+  onUpdateAimOptions: (patch: Partial<AimOptions>) => void
+  onRunAim: () => void
+  onReplayAim: (angle: number) => void
+  onApplyAimAngle: (angle: number) => void
+  onClearAim: () => void
   onRename: (name: string) => void
   onDescription: (description: string) => void
   onSetEmitter: (patch: Record<string, unknown>) => void
@@ -61,6 +74,20 @@ export function Sidebar(props: SidebarProps) {
     <aside className="sidebar">
       <LevelCard {...props} editingName={editingName} setEditingName={setEditingName} />
       <EmitterCard {...props} />
+      <AimCard
+        level={level}
+        mirrorId={props.aimMirrorId}
+        options={props.aimOptions}
+        result={props.aimResult}
+        replay={props.aimReplay}
+        stale={props.aimStale}
+        onSetMirror={props.onSetAimMirror}
+        onUpdateOptions={props.onUpdateAimOptions}
+        onRun={props.onRunAim}
+        onReplay={props.onReplayAim}
+        onApplyAngle={props.onApplyAimAngle}
+        onClear={props.onClearAim}
+      />
       <SelectedCard
         {...props}
         selectedObstacle={selectedObstacle}

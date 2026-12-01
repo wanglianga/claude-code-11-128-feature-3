@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EmitterSettings, Level, SaveRecord, ShotSummary, SimState } from '../physics/types'
 import type { Vec2 } from '../physics/geometry'
-import { cloneSimState } from '../physics/types'
+import { cloneSimState, cloneTable } from '../physics/types'
 import type { ShotSession, StartShotResult } from '../physics/shot'
 import { makeSave, restoreSession, restartShot, startShot, stepSession, summaryOf } from '../physics/shot'
 import { compareBroadPhases, type ComparisonReport } from '../physics/diagnostics'
 import { buildTrace } from '../physics/trace'
 import { advanceBy } from '../physics/engine'
+import {
+  aimOverlayGeometry,
+  findReflectionAim,
+  replayAimShot,
+  type AimOptions,
+  type AimResult,
+  DEFAULT_AIM_OPTIONS,
+} from '../physics/aim'
 import { createEmptyLevel, createSeedLevels, uniqueLevelTemplate } from '../levels/levels'
 import type { Selection } from '../render/draw'
 import {
@@ -97,6 +105,20 @@ export function useLab() {
   const [booted, setBooted] = useState(false)
   const speedRef = useRef<SpeedPreset>(1)
   speedRef.current = state.speed
+
+  // Reflection aiming assistant state. The hint is computed on the live level
+  // and tagged with its version; any later geometry edit marks it stale
+  // instead of silently mutating the proven trajectory.
+  const [aimMirrorId, setAimMirrorIdState] = useState<string | null>(null)
+  const [aimOptions, setAimOptionsState] = useState<AimOptions>({ ...DEFAULT_AIM_OPTIONS })
+  const [aimResult, setAimResult] = useState<AimResult | null>(null)
+  const [aimReplay, setAimReplay] = useState<{
+    angle: number
+    ok: boolean
+    status: string
+    polyline: Vec2[]
+    version: number
+  } | null>(null)
 
   // Boot from IndexedDB; fall back to seeds (or a warning toast) if unavailable.
   useEffect(() => {
@@ -552,6 +574,105 @@ export function useLab() {
   const activeLevel = state.levels.find((l) => l.id === state.activeId) ?? state.levels[0]
   const session = sessionRef.current
 
+  // ----- reflection aiming assistant --------------------------------------
+
+  // Geometry signature: anything the hint depends on. The launch angle is
+  // deliberately excluded, so filling in the suggested angle never expires it.
+  const aimSignature = useCallback((level: Level, mirrorId: string | null) => {
+    return JSON.stringify({
+      mirrorId,
+      mirror: mirrorId ? level.table.obstacles.find((o) => o.id === mirrorId) ?? null : null,
+      exit: level.table.exit,
+      obstacles: level.table.obstacles,
+      width: level.table.width,
+      height: level.table.height,
+      origin: { x: level.emitter.x, y: level.emitter.y },
+      speed: level.emitter.speed,
+    })
+  }, [])
+  const [aimSig, setAimSig] = useState<string | null>(null)
+  const aimStale = aimResult !== null && aimSig !== null && aimSignature(activeLevel, aimMirrorId) !== aimSig
+
+  const setAimMirror = useCallback((id: string | null) => {
+    setAimMirrorIdState(id)
+    setAimResult(null)
+    setAimReplay(null)
+    setAimSig(null)
+  }, [])
+
+  const updateAimOptions = useCallback((patch: Partial<AimOptions>) => {
+    setAimOptionsState((prev) => ({ ...prev, ...patch }))
+  }, [])
+
+  const runAim = useCallback(() => {
+    const level = state.levels.find((l) => l.id === state.activeId)
+    if (!level || !aimMirrorId) {
+      showToast('请先在“一次反射瞄准”卡片中选择镜面线段。', 'error')
+      return
+    }
+    const result = findReflectionAim(
+      { table: cloneTable(level.table), emitter: { ...level.emitter }, mirrorId: aimMirrorId, version: level.version },
+      aimOptions,
+    )
+    setAimResult(result)
+    setAimReplay(null)
+    setAimSig(aimSignature(level, aimMirrorId))
+    if (result.status === 'found') showToast(result.message, 'ok')
+    else if (result.status === 'incomplete') showToast(result.message, 'info')
+    else showToast(result.message, 'error')
+  }, [aimMirrorId, aimOptions, aimSignature, showToast, state.activeId, state.levels])
+
+  const replayAimAngle = useCallback(
+    (angle: number) => {
+      const level = state.levels.find((l) => l.id === state.activeId)
+      if (!level || !aimMirrorId) return
+      const replay = replayAimShot(
+        { table: cloneTable(level.table), emitter: { ...level.emitter }, mirrorId: aimMirrorId, version: level.version },
+        angle,
+      )
+      setAimReplay({
+        angle,
+        ok: replay.ok,
+        status: replay.status,
+        polyline: replay.polyline,
+        version: level.version,
+      })
+      if (!replay.ok) showToast('该候选未通过父任务引擎回放，不能标为成功。', 'error')
+    },
+    [aimMirrorId, showToast, state.activeId, state.levels],
+  )
+
+  // A hint only fills the launch angle. It never moves the emitter, changes
+  // the speed, or edits any table entity — the author keeps full manual control.
+  const applyAimAngle = useCallback(
+    (angle: number) => {
+      setEmitterDraft({ angleDeg: angle })
+      showToast(`已把发射角填为 ${angle.toFixed(3)}°，桌面未做任何其他修改。`, 'ok')
+    },
+    [setEmitterDraft, showToast],
+  )
+
+  const clearAim = useCallback(() => {
+    setAimResult(null)
+    setAimReplay(null)
+    setAimSig(null)
+  }, [])
+
+  // Switching level discards hints computed against the previous geometry.
+  useEffect(() => {
+    setAimResult(null)
+    setAimReplay(null)
+    setAimSig(null)
+  }, [state.activeId])
+
+  const aimOverlay = useMemo(() => {
+    if (!aimResult || aimStale || !aimMirrorId) return null
+    return aimOverlayGeometry(
+      { table: activeLevel.table, emitter: activeLevel.emitter, mirrorId: aimMirrorId, version: activeLevel.version },
+      aimResult,
+    )
+  }, [aimResult, aimStale, aimMirrorId, activeLevel])
+
   const frozenMismatch = (() => {
     if (!session) return null
     const live = state.levels.find((l) => l.id === session.levelId)
@@ -628,5 +749,17 @@ export function useLab() {
     resetWorkspace,
     showToast,
     dismissToast,
+    aimMirrorId,
+    aimOptions,
+    aimResult,
+    aimReplay,
+    aimStale,
+    aimOverlay,
+    setAimMirror,
+    updateAimOptions,
+    runAim,
+    replayAimAngle,
+    applyAimAngle,
+    clearAim,
   }
 }

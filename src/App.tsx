@@ -127,6 +127,8 @@ export function App() {
             onCreateSegment={lab.createSegment}
             onCreateDisc={lab.createDisc}
             onAdvanceFrames={lab.advanceFrames}
+            aimOverlay={lab.aimOverlay}
+            aimReplay={lab.aimReplay ? { polyline: lab.aimReplay.polyline, ok: lab.aimReplay.ok } : null}
           />
           {lab.sessionError && lab.sessionError.length > 0 && (
             <div className="reason">
@@ -173,6 +175,17 @@ export function App() {
           onDeleteLevel={() => lab.deleteLevel(lab.activeId)}
           onAddLevel={lab.addLevel}
           onToast={lab.showToast}
+          aimMirrorId={lab.aimMirrorId}
+          aimOptions={lab.aimOptions}
+          aimResult={lab.aimResult}
+          aimReplay={lab.aimReplay}
+          aimStale={lab.aimStale}
+          onSetAimMirror={lab.setAimMirror}
+          onUpdateAimOptions={lab.updateAimOptions}
+          onRunAim={lab.runAim}
+          onReplayAim={lab.replayAimAngle}
+          onApplyAimAngle={lab.applyAimAngle}
+          onClearAim={lab.clearAim}
         />
       </main>
 
